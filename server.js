@@ -1,7 +1,6 @@
 require("dotenv").config();
 const express = require("express");
 const mongoose = require("mongoose");
-const mysql = require("mysql2/promise");
 const cors = require("cors");
 
 const app = express();
@@ -35,38 +34,6 @@ const resenaSchema = new mongoose.Schema(
 );
 
 const Resena = mongoose.model("Resena", resenaSchema, "resenas");
-
-// ── Pool MySQL ───────────────────────────────────────────────────────────────
-let mysqlPool;
-async function getMysqlPool() {
-  if (!mysqlPool) {
-    mysqlPool = await mysql.createPool({
-      host:             process.env.MYSQL_HOST,
-      user:             process.env.MYSQL_USER,
-      password:         process.env.MYSQL_PASSWORD,
-      database:         process.env.MYSQL_DATABASE,
-      waitForConnections: true,
-      connectionLimit:  5,
-      connectTimeout:   10000,
-    });
-  }
-  return mysqlPool;
-}
-
-// ── Verificar usuario en MySQL ───────────────────────────────────────────────
-async function verificarUsuario(usuario_id) {
-  try {
-    const pool = await getMysqlPool();
-    const [rows] = await pool.execute(
-      "SELECT id, nombre, apellido, rol FROM usuarios WHERE id = ? AND rol != 'admin'",
-      [usuario_id]
-    );
-    return rows.length > 0 ? rows[0] : null;
-  } catch (err) {
-    console.error("Error MySQL:", err.message);
-    return null;
-  }
-}
 
 // ════════════════════════════════════════════════════════════════════════════
 // RUTAS
@@ -129,22 +96,16 @@ app.get("/api/resenas/:producto_id", async (req, res) => {
   }
 });
 
-// POST /api/resenas
+// POST /api/resenas — recibe datos verificados desde InfinityFree
 app.post("/api/resenas", async (req, res) => {
   try {
-    const { producto_id, usuario_id, puntuacion, titulo, comentario, caracteristicas } = req.body;
+    const { producto_id, usuario_id, usuario_nombre, puntuacion, titulo, comentario, caracteristicas } = req.body;
 
-    if (!producto_id || !usuario_id || !puntuacion || !comentario) {
+    if (!producto_id || !usuario_id || !usuario_nombre || !puntuacion || !comentario) {
       return res.status(400).json({ error: "Faltan campos obligatorios" });
     }
     if (puntuacion < 1 || puntuacion > 5) {
       return res.status(400).json({ error: "Puntuación debe ser entre 1 y 5" });
-    }
-
-    // Verificar usuario en MySQL
-    const usuario = await verificarUsuario(usuario_id);
-    if (!usuario) {
-      return res.status(403).json({ error: "Usuario no válido o es administrador" });
     }
 
     // Verificar reseña duplicada
@@ -159,7 +120,7 @@ app.post("/api/resenas", async (req, res) => {
     const nuevaResena = new Resena({
       producto_id:     parseInt(producto_id),
       usuario_id:      parseInt(usuario_id),
-      usuario_nombre:  `${usuario.nombre} ${usuario.apellido}`.trim(),
+      usuario_nombre:  usuario_nombre,
       puntuacion:      parseInt(puntuacion),
       titulo:          titulo || "",
       comentario:      comentario,
@@ -201,18 +162,6 @@ app.put("/api/resenas/:id/util", async (req, res) => {
 // DELETE /api/resenas/:id
 app.delete("/api/resenas/:id", async (req, res) => {
   try {
-    const { admin_id } = req.body;
-    if (admin_id) {
-      const pool = await getMysqlPool();
-      const [rows] = await pool.execute(
-        "SELECT id FROM usuarios WHERE id = ? AND rol = 'admin'",
-        [admin_id]
-      );
-      if (rows.length === 0) {
-        return res.status(403).json({ error: "No autorizado" });
-      }
-    }
-
     const resena = await Resena.findByIdAndDelete(req.params.id);
     if (!resena) {
       return res.status(404).json({ error: "Reseña no encontrada" });
